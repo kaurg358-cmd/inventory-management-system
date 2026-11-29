@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign In | OpsStock Inventory Management System</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body class="auth-page">
+  <div class="auth-card">
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+      <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="OpsStock IMS" style="width:40px;height:40px;" />
+      <div>
+        <h1 style="margin:0;font-size:20px;">OpsStock IMS</h1>
+        <div style="color:#64748b;font-size:12.5px;">Stock &amp; Replenishment System</div>
+      </div>
+    </div>
+
+    {% if error %}
+      <div style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;padding:10px 12px;border-radius:8px;margin-bottom:16px;font-size:13px;">
+        {{ error }}
+      </div>
+    {% endif %}
+
+    <form method="POST" action="{{ url_for('auth.login_page', next=request.args.get('next', '')) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+      <div class="form-field" style="margin-bottom:14px;">
+        <label for="identifier">Email or Username</label>
+        <input id="identifier" name="identifier" type="text" required autocomplete="username" placeholder="admin@ims-ops.local" />
+      </div>
+      <div class="form-field" style="margin-bottom:18px;">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="Enter password" />
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;padding:10px;">Sign In</button>
+    </form>
+
+    <div class="demo-box">
+      <strong>Demo Accounts (Seeded):</strong>
+      <div style="margin-top:6px;line-height:1.6;">
+        <div><strong>Admin:</strong> <code>admin@ims-ops.local</code> / <code>AdminOps@352!</code></div>
+        <div><strong>Manager:</strong> <code>manager@ims-ops.local</code> / <code>ManagerOps@352!</code></div>
+        <div><strong>Staff:</strong> <code>staff@ims-ops.local</code> / <code>StaffOps@352!</code></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

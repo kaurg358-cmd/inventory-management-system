@@ -1,0 +1,307 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <input id="prod-search" type="text" placeholder="Search SKU, product, category, supplier..." style="min-width:250px;" />
+    <select id="prod-filter-cat"><option value="">All Categories</option></select>
+    <select id="prod-filter-sup"><option value="">All Suppliers</option></select>
+    <select id="prod-filter-status">
+      <option value="">All Stock Statuses</option>
+      <option value="Healthy">Healthy</option>
+      <option value="Reorder Required">Reorder Required</option>
+      <option value="Low Stock">Low Stock</option>
+      <option value="Out of Stock">Out of Stock</option>
+    </select>
+  </div>
+  <div class="toolbar-group">
+    <button id="btn-new-product" class="btn btn-primary">+ Add Product</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>SKU</th>
+          <th>Product Name</th>
+          <th>Category</th>
+          <th>Supplier</th>
+          <th class="text-right">Cost</th>
+          <th class="text-right">Price</th>
+          <th class="text-right">Available</th>
+          <th class="text-right">Min / ROP / Target</th>
+          <th class="text-right">Lead Time</th>
+          <th>Status</th>
+          <th class="text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="products-tbody">
+        <tr><td colspan="11" class="loading-state">Loading products...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div id="product-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="product-modal-title">Add Product</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('product-modal')">Close</button>
+    </div>
+    <form id="product-form">
+      <div class="modal-body">
+        <input type="hidden" id="p-id" />
+        <div class="form-grid">
+          <div class="form-field">
+            <label for="p-sku">SKU *</label>
+            <input id="p-sku" type="text" required placeholder="e.g. ELEC-1099" />
+          </div>
+          <div class="form-field">
+            <label for="p-name">Product Name *</label>
+            <input id="p-name" type="text" required />
+          </div>
+          <div class="form-field">
+            <label for="p-cat">Category *</label>
+            <select id="p-cat" required></select>
+          </div>
+          <div class="form-field">
+            <label for="p-sup">Supplier *</label>
+            <select id="p-sup" required></select>
+          </div>
+          <div class="form-field">
+            <label for="p-uom">Unit of Measure</label>
+            <input id="p-uom" type="text" value="units" />
+          </div>
+          <div class="form-field">
+            <label for="p-cost">Purchase Cost (£) *</label>
+            <input id="p-cost" type="number" step="0.01" min="0" required />
+          </div>
+          <div class="form-field">
+            <label for="p-price">Selling Price (£) *</label>
+            <input id="p-price" type="number" step="0.01" min="0" required />
+          </div>
+          <div class="form-field" id="opening-qty-wrap">
+            <label for="p-qty">Opening Quantity</label>
+            <input id="p-qty" type="number" min="0" value="0" />
+          </div>
+          <div class="form-field">
+            <label for="p-min">Minimum Stock Level *</label>
+            <input id="p-min" type="number" min="0" value="5" required />
+          </div>
+          <div class="form-field">
+            <label for="p-safety">Safety Stock *</label>
+            <input id="p-safety" type="number" min="0" value="5" required />
+          </div>
+          <div class="form-field">
+            <label for="p-demand">Avg Daily Demand *</label>
+            <input id="p-demand" type="number" step="0.1" min="0" value="2" required />
+          </div>
+          <div class="form-field">
+            <label for="p-lt">Lead Time (Days) *</label>
+            <input id="p-lt" type="number" min="0" value="3" required />
+          </div>
+          <div class="form-field">
+            <label for="p-rop">Reorder Point (auto-calculated if blank)</label>
+            <input id="p-rop" type="number" min="0" placeholder="Auto: (Demand x LT) + Safety" />
+          </div>
+          <div class="form-field">
+            <label for="p-target">Target Stock Level *</label>
+            <input id="p-target" type="number" min="0" value="50" required />
+          </div>
+          <div class="form-field full">
+            <label for="p-desc">Description</label>
+            <textarea id="p-desc" rows="2"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="IMS.closeModal('product-modal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Product</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="product-detail-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="detail-title">Product Details</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('product-detail-modal')">Close</button>
+    </div>
+    <div class="modal-body" id="detail-body"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtCurrency, fmtNumber, statusBadge, showToast, openModal, closeModal, confirmAction } = window.IMS;
+  let categories = [];
+  let suppliers = [];
+
+  async function loadLookups() {
+    const [catRes, supRes] = await Promise.all([apiFetch('/api/categories'), apiFetch('/api/suppliers')]);
+    categories = catRes.items;
+    suppliers = supRes.items;
+
+    const fCat = document.getElementById('prod-filter-cat');
+    const pCat = document.getElementById('p-cat');
+    fCat.innerHTML = '<option value="">All Categories</option>' + categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    pCat.innerHTML = categories.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+
+    const fSup = document.getElementById('prod-filter-sup');
+    const pSup = document.getElementById('p-sup');
+    fSup.innerHTML = '<option value="">All Suppliers</option>' + suppliers.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+    pSup.innerHTML = suppliers.map(s => `<option value="${s.id}" data-lt="${s.lead_time_days}">${escapeHtml(s.name)}</option>`).join('');
+  }
+
+  async function loadProducts() {
+    const q = new URLSearchParams({
+      search: document.getElementById('prod-search').value.trim(),
+      category_id: document.getElementById('prod-filter-cat').value,
+      supplier_id: document.getElementById('prod-filter-sup').value,
+      stock_status: document.getElementById('prod-filter-status').value,
+    });
+    const tbody = document.getElementById('products-tbody');
+    try {
+      const { items } = await apiFetch(`/api/products?${q.toString()}`);
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="11" class="empty-state">No products match your filter criteria.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(p => `
+        <tr>
+          <td class="mono"><strong>${escapeHtml(p.sku)}</strong></td>
+          <td><strong>${escapeHtml(p.name)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(p.unit_of_measure)}</div></td>
+          <td>${escapeHtml(p.category_name)}</td>
+          <td>${escapeHtml(p.supplier_name)}</td>
+          <td class="text-right">${fmtCurrency(p.purchase_cost)}</td>
+          <td class="text-right">${fmtCurrency(p.selling_price)}</td>
+          <td class="text-right"><strong>${fmtNumber(p.available_quantity)}</strong> <span style="font-size:11px;color:var(--text-muted)">(${fmtNumber(p.current_quantity)} on hand)</span></td>
+          <td class="text-right mono">${p.minimum_stock_level} / ${p.reorder_point} / ${p.target_stock_level}</td>
+          <td class="text-right">${p.lead_time_days}d</td>
+          <td>${statusBadge(p.stock_status)}</td>
+          <td class="text-right" style="white-space:nowrap;">
+            <button class="btn btn-secondary btn-sm" data-view="${p.id}">View</button>
+            <button class="btn btn-secondary btn-sm" data-edit="${p.id}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-del="${p.id}" data-name="${escapeHtml(p.name)}">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="11" class="error-state">${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  function openNewModal() {
+    document.getElementById('product-modal-title').textContent = 'Add Product';
+    document.getElementById('product-form').reset();
+    document.getElementById('p-id').value = '';
+    document.getElementById('opening-qty-wrap').style.display = 'flex';
+    openModal('product-modal');
+  }
+
+  async function openEditModal(id) {
+    const { item } = await apiFetch(`/api/products/${id}`);
+    document.getElementById('product-modal-title').textContent = `Edit ${item.sku}`;
+    document.getElementById('p-id').value = item.id;
+    document.getElementById('p-sku').value = item.sku;
+    document.getElementById('p-name').value = item.name;
+    document.getElementById('p-cat').value = item.category_id;
+    document.getElementById('p-sup').value = item.supplier_id;
+    document.getElementById('p-uom').value = item.unit_of_measure;
+    document.getElementById('p-cost').value = item.purchase_cost;
+    document.getElementById('p-price').value = item.selling_price;
+    document.getElementById('opening-qty-wrap').style.display = 'none';
+    document.getElementById('p-min').value = item.minimum_stock_level;
+    document.getElementById('p-safety').value = item.safety_stock;
+    document.getElementById('p-demand').value = item.average_daily_demand;
+    document.getElementById('p-lt').value = item.lead_time_days;
+    document.getElementById('p-rop').value = item.reorder_point;
+    document.getElementById('p-target').value = item.target_stock_level;
+    document.getElementById('p-desc').value = item.description || '';
+    openModal('product-modal');
+  }
+
+  async function openDetailModal(id) {
+    const { item } = await apiFetch(`/api/products/${id}`);
+    document.getElementById('detail-title').textContent = `${item.name} (${item.sku})`;
+    document.getElementById('detail-body').innerHTML = `
+      <div class="kpi-grid" style="margin-bottom:16px;">
+        <div class="kpi-card"><div class="kpi-label">Available / On Hand</div><div class="kpi-value">${item.available_quantity} / ${item.current_quantity}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Valuation</div><div class="kpi-value">${fmtCurrency(item.stock_valuation)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">ROP / Target</div><div class="kpi-value">${item.reorder_point} / ${item.target_stock_level}</div></div>
+      </div>
+      <p><strong>Category:</strong> ${escapeHtml(item.category_name)} &bull; <strong>Supplier:</strong> ${escapeHtml(item.supplier_name)} (${item.lead_time_days}d lead time)</p>
+      <p>${escapeHtml(item.description || 'No description provided.')}</p>
+      <h4 style="margin-top:16px;">Recent Transactions</h4>
+      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Ref</th><th>Type</th><th>Change</th><th>New Qty</th><th>Reason</th></tr></thead><tbody>
+        ${(item.recent_transactions || []).map(t => `<tr><td>${escapeHtml(t.transaction_date)}</td><td class="mono">${escapeHtml(t.reference_no)}</td><td>${statusBadge(t.transaction_type)}</td><td>${t.quantity_change}</td><td>${t.updated_quantity}</td><td>${escapeHtml(t.reason)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty-state">No transactions</td></tr>'}
+      </tbody></table></div>
+    `;
+    openModal('product-detail-modal');
+  }
+
+  document.getElementById('product-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('p-id').value;
+    const payload = {
+      sku: document.getElementById('p-sku').value,
+      name: document.getElementById('p-name').value,
+      category_id: Number(document.getElementById('p-cat').value),
+      supplier_id: Number(document.getElementById('p-sup').value),
+      unit_of_measure: document.getElementById('p-uom').value,
+      purchase_cost: document.getElementById('p-cost').value,
+      selling_price: document.getElementById('p-price').value,
+      minimum_stock_level: document.getElementById('p-min').value,
+      safety_stock: document.getElementById('p-safety').value,
+      average_daily_demand: document.getElementById('p-demand').value,
+      lead_time_days: document.getElementById('p-lt').value,
+      reorder_point: document.getElementById('p-rop').value,
+      target_stock_level: document.getElementById('p-target').value,
+      description: document.getElementById('p-desc').value,
+    };
+    if (!id) payload.current_quantity = document.getElementById('p-qty').value;
+    try {
+      await apiFetch(id ? `/api/products/${id}` : '/api/products', { method: id ? 'PUT' : 'POST', body: payload });
+      closeModal('product-modal');
+      showToast(id ? 'Product updated.' : 'Product created.', 'success');
+      loadProducts();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('products-tbody').addEventListener('click', async (e) => {
+    const viewId = e.target.getAttribute('data-view');
+    const editId = e.target.getAttribute('data-edit');
+    const delId = e.target.getAttribute('data-del');
+    if (viewId) openDetailModal(viewId);
+    if (editId) openEditModal(editId);
+    if (delId) {
+      const name = e.target.getAttribute('data-name');
+      if (!(await confirmAction(`Delete product "${name}"? Products with transaction or PO history cannot be deleted.`))) return;
+      try {
+        await apiFetch(`/api/products/${delId}`, { method: 'DELETE' });
+        showToast('Product deleted.', 'success');
+        loadProducts();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  document.getElementById('btn-new-product').addEventListener('click', openNewModal);
+  ['prod-search', 'prod-filter-cat', 'prod-filter-sup', 'prod-filter-status'].forEach(id => {
+    document.getElementById(id).addEventListener(id === 'prod-search' ? 'input' : 'change', loadProducts);
+  });
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    await loadLookups();
+    await loadProducts();
+  });
+})();
+</script>
+{% endblock %}

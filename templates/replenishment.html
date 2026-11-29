@@ -1,0 +1,295 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="formula-box">
+  <strong>Operations Management Replenishment Formulas &amp; Assumptions:</strong>
+  <div style="margin-top:6px;">
+    <code>ROP = (Average Daily Demand &times; Supplier Lead Time) + Safety Stock</code> &nbsp;|&nbsp;
+    <code>RQ = max(0, Target Stock Level &minus; Available Stock &minus; Outstanding Order Quantity)</code>
+  </div>
+  <div id="rep-assumptions-text" style="margin-top:6px;color:var(--text-secondary);"></div>
+</div>
+
+<div class="toolbar">
+  <div class="toolbar-group">
+    <label for="rep-mode" style="font-weight:600;">Demand Basis:</label>
+    <select id="rep-mode">
+      <option value="configured" selected>Configured Daily Demand</option>
+      <option value="observed">Observed Historical Demand</option>
+      <option value="blended">Blended max(Configured, Observed)</option>
+    </select>
+    <label for="rep-lookback" style="font-weight:600;">Lookback:</label>
+    <select id="rep-lookback">
+      <option value="14">14 Days</option>
+      <option value="30" selected>30 Days</option>
+      <option value="60">60 Days</option>
+    </select>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;">
+      <input id="rep-only-rec" type="checkbox" /> Show Only Reorder Recommended
+    </label>
+  </div>
+  <div class="toolbar-group">
+    <button id="rep-refresh" class="btn btn-secondary">Recalculate</button>
+  </div>
+</div>
+
+<div id="rep-kpis" class="kpi-grid"></div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Product Replenishment Analysis</h2></div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>SKU / Product</th>
+          <th>Supplier</th>
+          <th class="text-right">Daily Demand<br/><span style="font-weight:400;font-size:10px;">(Eff / Obs)</span></th>
+          <th class="text-right">Lead Time</th>
+          <th class="text-right">Safety Stock</th>
+          <th class="text-right">Calc ROP</th>
+          <th class="text-right">Available</th>
+          <th class="text-right">On Order</th>
+          <th class="text-right">Target</th>
+          <th class="text-right">Order Qty (RQ)</th>
+          <th class="text-right">Est. Cost</th>
+          <th>Status</th>
+          <th class="text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="rep-tbody">
+        <tr><td colspan="13" class="loading-state">Calculating replenishment plan...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title">Replenishment Recommendation Log</h2></div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Calculated At</th><th>Product</th><th>Mode</th><th class="text-right">ROP</th><th class="text-right">Avail</th><th class="text-right">Order Qty</th><th class="text-right">Est. Cost</th><th>Status</th><th>Linked PO</th></tr>
+      </thead>
+      <tbody id="rep-history">
+        <tr><td colspan="9" class="empty-state">No snapshots logged yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div id="rep-param-modal" class="modal-backdrop">
+  <div class="modal" style="max-width:520px;">
+    <div class="modal-header">
+      <h3 id="rp-title">Configure Replenishment Parameters</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('rep-param-modal')">Close</button>
+    </div>
+    <form id="rp-form">
+      <div class="modal-body">
+        <input type="hidden" id="rp-pid" />
+        <div class="form-grid">
+          <div class="form-field"><label for="rp-demand">Average Daily Demand *</label><input id="rp-demand" type="number" step="0.1" min="0" required /></div>
+          <div class="form-field"><label for="rp-lt">Supplier Lead Time (Days) *</label><input id="rp-lt" type="number" min="0" required /></div>
+          <div class="form-field"><label for="rp-safety">Safety Stock *</label><input id="rp-safety" type="number" min="0" required /></div>
+          <div class="form-field"><label for="rp-min">Minimum Stock Level *</label><input id="rp-min" type="number" min="0" required /></div>
+          <div class="form-field full"><label for="rp-target">Target Stock Level *</label><input id="rp-target" type="number" min="0" required /></div>
+        </div>
+        <div id="rp-preview" class="formula-box" style="margin-top:14px;margin-bottom:0;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="IMS.closeModal('rep-param-modal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save &amp; Recalculate</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="rep-assume-modal" class="modal-backdrop">
+  <div class="modal" style="max-width:540px;">
+    <div class="modal-header">
+      <h3 id="ra-title">Calculation Assumptions</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('rep-assume-modal')">Close</button>
+    </div>
+    <div class="modal-body" id="ra-body"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtCurrency, fmtNumber, statusBadge, showToast, openModal, closeModal } = window.IMS;
+  let currentItems = [];
+
+  async function loadReplenishment() {
+    const mode = document.getElementById('rep-mode').value;
+    const lookback = document.getElementById('rep-lookback').value;
+    const onlyRec = document.getElementById('rep-only-rec').checked;
+    const tbody = document.getElementById('rep-tbody');
+
+    try {
+      const data = await apiFetch(`/api/replenishment?demand_mode=${mode}&lookback_days=${lookback}&only_recommended=${onlyRec}`);
+      currentItems = data.items;
+      const g = data.assumptions_guide;
+      document.getElementById('rep-assumptions-text').textContent = `${g.demand_modes[mode]} Available Stock excludes reserved stock; Outstanding Order Qty includes Pending, Approved, and Partially Received POs.`;
+
+      const s = data.summary;
+      document.getElementById('rep-kpis').innerHTML = `
+        <div class="kpi-card"><div class="kpi-label">SKUs Evaluated</div><div class="kpi-value">${fmtNumber(s.total_evaluated)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Orders Recommended</div><div class="kpi-value" style="color:var(--warning);">${fmtNumber(s.action_required_count)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Recommended Units</div><div class="kpi-value">${fmtNumber(s.total_recommended_units)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Estimated Replenishment Cost</div><div class="kpi-value">${fmtCurrency(s.total_estimated_cost)}</div></div>
+      `;
+
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="13" class="empty-state">No products match this replenishment filter.</td></tr>';
+      } else {
+        tbody.innerHTML = data.items.map(i => `
+          <tr>
+            <td><strong>${escapeHtml(i.product_name)}</strong><div class="mono" style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(i.sku)}</div></td>
+            <td>${escapeHtml(i.supplier_name)}</td>
+            <td class="text-right">${i.effective_daily_demand} <span style="font-size:11px;color:var(--text-muted)">(${i.observed_daily_demand})</span></td>
+            <td class="text-right">${i.lead_time_days}d</td>
+            <td class="text-right">${i.safety_stock}</td>
+            <td class="text-right"><strong>${i.calculated_rop}</strong></td>
+            <td class="text-right" style="color:${i.below_rop ? 'var(--danger)' : 'inherit'};font-weight:700;">${i.available_stock}</td>
+            <td class="text-right">${i.outstanding_order_qty}</td>
+            <td class="text-right">${i.target_stock_level}</td>
+            <td class="text-right"><strong>${i.recommended_order_qty}</strong></td>
+            <td class="text-right">${fmtCurrency(i.estimated_cost)}</td>
+            <td>${statusBadge(i.recommendation_status)}</td>
+            <td class="text-right" style="white-space:nowrap;">
+              <button class="btn btn-secondary btn-sm" data-assume="${i.product_id}">Formula</button>
+              <button class="btn btn-secondary btn-sm" data-params="${i.product_id}">Params</button>
+              <button class="btn btn-secondary btn-sm" data-snap="${i.product_id}">Log</button>
+              ${i.recommended_order_qty > 0 ? `<button class="btn btn-primary btn-sm" data-po="${i.product_id}">Create PO</button>` : ''}
+            </td>
+          </tr>
+        `).join('');
+      }
+
+      const hBody = document.getElementById('rep-history');
+      hBody.innerHTML = (data.history || []).map(h => `
+        <tr>
+          <td>${escapeHtml(h.calculated_at)}</td>
+          <td><strong>${escapeHtml(h.product_name)}</strong> <span class="mono">${escapeHtml(h.sku)}</span></td>
+          <td>${escapeHtml(h.demand_mode)}</td>
+          <td class="text-right">${h.calculated_rop}</td>
+          <td class="text-right">${h.available_stock}</td>
+          <td class="text-right"><strong>${h.recommended_order_qty}</strong></td>
+          <td class="text-right">${fmtCurrency(h.estimated_cost)}</td>
+          <td>${statusBadge(h.status)}</td>
+          <td class="mono">${escapeHtml(h.po_number || '—')}</td>
+        </tr>
+      `).join('') || '<tr><td colspan="9" class="empty-state">No replenishment snapshots logged yet.</td></tr>';
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="13" class="error-state">${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  function updateRopPreview() {
+    const d = Number(document.getElementById('rp-demand').value || 0);
+    const l = Number(document.getElementById('rp-lt').value || 0);
+    const s = Number(document.getElementById('rp-safety').value || 0);
+    const rop = Math.round((d * l) + s);
+    document.getElementById('rp-preview').innerHTML = `Preview Calculated ROP: <strong>(${d} &times; ${l}) + ${s} = ${rop}</strong>`;
+  }
+
+  document.getElementById('rep-tbody').addEventListener('click', async (e) => {
+    const mode = document.getElementById('rep-mode').value;
+    const lookback = Number(document.getElementById('rep-lookback').value);
+
+    const assumeId = e.target.getAttribute('data-assume');
+    if (assumeId) {
+      const item = currentItems.find(x => String(x.product_id) === String(assumeId));
+      const a = item.assumptions;
+      document.getElementById('ra-title').textContent = `Assumptions — ${item.sku}`;
+      document.getElementById('ra-body').innerHTML = `
+        <p><strong>Product:</strong> ${escapeHtml(item.product_name)}</p>
+        <p><strong>Demand Mode:</strong> ${escapeHtml(a.demand_mode)} (Lookback: ${a.lookback_days} days)</p>
+        <p><strong>Configured Daily Demand:</strong> ${a.configured_daily_demand} units/day</p>
+        <p><strong>Observed Historical Outflow:</strong> ${a.observed_window_outflow} units in ${a.lookback_days}d &rarr; ${a.observed_daily_demand} units/day</p>
+        <p><strong>Effective Daily Demand Used:</strong> ${a.effective_daily_demand} units/day</p>
+        <div class="formula-box">
+          <div><strong>ROP:</strong> <code>${escapeHtml(a.rop_formula)}</code></div>
+          <div style="margin-top:6px;"><strong>RQ:</strong> <code>${escapeHtml(a.rq_formula)}</code></div>
+        </div>
+      `;
+      openModal('rep-assume-modal');
+    }
+
+    const paramId = e.target.getAttribute('data-params');
+    if (paramId) {
+      const item = currentItems.find(x => String(x.product_id) === String(paramId));
+      document.getElementById('rp-title').textContent = `Parameters — ${item.sku}`;
+      document.getElementById('rp-pid').value = item.product_id;
+      document.getElementById('rp-demand').value = item.configured_daily_demand;
+      document.getElementById('rp-lt').value = item.lead_time_days;
+      document.getElementById('rp-safety').value = item.safety_stock;
+      document.getElementById('rp-target').value = item.target_stock_level;
+      document.getElementById('rp-min').value = item.safety_stock;
+      updateRopPreview();
+      openModal('rep-param-modal');
+    }
+
+    const snapId = e.target.getAttribute('data-snap');
+    if (snapId) {
+      try {
+        await apiFetch(`/api/replenishment/${snapId}/snapshot`, {
+          method: 'POST',
+          body: { demand_mode: mode, lookback_days: lookback },
+        });
+        showToast('Replenishment recommendation logged.', 'success');
+        loadReplenishment();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    const poId = e.target.getAttribute('data-po');
+    if (poId) {
+      try {
+        const res = await apiFetch(`/api/replenishment/${poId}/create-po`, {
+          method: 'POST',
+          body: { demand_mode: mode, lookback_days: lookback },
+        });
+        showToast(`Purchase Order ${res.purchase_order.po_number} created for ${res.recommended_qty} units.`, 'success');
+        loadReplenishment();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  ['rp-demand', 'rp-lt', 'rp-safety'].forEach(id => {
+    document.getElementById(id).addEventListener('input', updateRopPreview);
+  });
+
+  document.getElementById('rp-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pid = document.getElementById('rp-pid').value;
+    try {
+      await apiFetch(`/api/replenishment/${pid}/parameters`, {
+        method: 'PUT',
+        body: {
+          average_daily_demand: document.getElementById('rp-demand').value,
+          lead_time_days: document.getElementById('rp-lt').value,
+          safety_stock: document.getElementById('rp-safety').value,
+          minimum_stock_level: document.getElementById('rp-min').value,
+          target_stock_level: document.getElementById('rp-target').value,
+        },
+      });
+      closeModal('rep-param-modal');
+      showToast('Replenishment parameters updated.', 'success');
+      loadReplenishment();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  ['rep-mode', 'rep-lookback', 'rep-only-rec'].forEach(id => {
+    document.getElementById(id).addEventListener('change', loadReplenishment);
+  });
+  document.getElementById('rep-refresh').addEventListener('click', loadReplenishment);
+  document.addEventListener('DOMContentLoaded', loadReplenishment);
+})();
+</script>
+{% endblock %}

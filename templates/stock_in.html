@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Record Incoming Stock (Stock In)</h2></div>
+    <div class="card-body">
+      <form id="stock-in-form">
+        <div class="form-grid">
+          <div class="form-field full">
+            <label for="si-product">Product *</label>
+            <select id="si-product" required></select>
+          </div>
+          <div class="form-field">
+            <label for="si-qty">Quantity Received *</label>
+            <input id="si-qty" type="number" min="1" required placeholder="e.g. 25" />
+          </div>
+          <div class="form-field">
+            <label for="si-date">Receipt Date *</label>
+            <input id="si-date" type="date" required />
+          </div>
+          <div class="form-field">
+            <label for="si-supplier">Supplier</label>
+            <select id="si-supplier"><option value="">-- Optional / Default --</option></select>
+          </div>
+          <div class="form-field">
+            <label for="si-ref">Purchase Reference</label>
+            <input id="si-ref" type="text" placeholder="e.g. INV-2026-441" />
+          </div>
+          <div class="form-field full">
+            <label for="si-notes">Notes</label>
+            <textarea id="si-notes" rows="2" placeholder="Delivery condition, batch number, etc."></textarea>
+          </div>
+        </div>
+        <div style="margin-top:16px;">
+          <button type="submit" class="btn btn-success">Record Stock In</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Recent Stock-In Movements</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Date</th><th>Ref</th><th>Product</th><th class="text-right">+Qty</th><th class="text-right">New Qty</th><th>Doc Ref</th></tr>
+        </thead>
+        <tbody id="si-history">
+          <tr><td colspan="6" class="loading-state">Loading recent stock-in entries...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtNumber, showToast } = window.IMS;
+  let products = [];
+
+  async function loadData() {
+    document.getElementById('si-date').value = new Date().toISOString().slice(0, 10);
+    const [prodRes, supRes] = await Promise.all([apiFetch('/api/products'), apiFetch('/api/suppliers?status=active')]);
+    products = prodRes.items;
+    document.getElementById('si-product').innerHTML = products.map(p => `<option value="${p.id}" data-sup="${p.supplier_id}">${escapeHtml(p.sku)} — ${escapeHtml(p.name)} (Avail: ${p.available_quantity})</option>`).join('');
+    document.getElementById('si-supplier').innerHTML = '<option value="">-- Select Supplier --</option>' + supRes.items.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+    if (products.length) document.getElementById('si-supplier').value = products[0].supplier_id;
+    await loadRecent();
+  }
+
+  async function loadRecent() {
+    const { items } = await apiFetch('/api/transactions?transaction_type=STOCK_IN&limit=12');
+    const tbody = document.getElementById('si-history');
+    if (!items.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No stock-in records yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = items.map(t => `
+      <tr>
+        <td>${escapeHtml(t.transaction_date)}</td>
+        <td class="mono">${escapeHtml(t.reference_no)}</td>
+        <td>${escapeHtml(t.product_name)}</td>
+        <td class="text-right" style="color:var(--success);font-weight:700;">+${fmtNumber(t.quantity_change)}</td>
+        <td class="text-right"><strong>${fmtNumber(t.updated_quantity)}</strong></td>
+        <td class="mono">${escapeHtml(t.reference_doc || '—')}</td>
+      </tr>
+    `).join('');
+  }
+
+  document.getElementById('si-product').addEventListener('change', (e) => {
+    const opt = e.target.selectedOptions[0];
+    if (opt && opt.getAttribute('data-sup')) {
+      document.getElementById('si-supplier').value = opt.getAttribute('data-sup');
+    }
+  });
+
+  document.getElementById('stock-in-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const supVal = document.getElementById('si-supplier').value;
+      const res = await apiFetch('/api/stock/in', {
+        method: 'POST',
+        body: {
+          product_id: Number(document.getElementById('si-product').value),
+          quantity: Number(document.getElementById('si-qty').value),
+          receipt_date: document.getElementById('si-date').value,
+          supplier_id: supVal ? Number(supVal) : null,
+          purchase_reference: document.getElementById('si-ref').value,
+          notes: document.getElementById('si-notes').value,
+        },
+      });
+      showToast(`Stock In recorded. Updated quantity: ${res.updated_quantity}`, 'success');
+      document.getElementById('si-qty').value = '';
+      document.getElementById('si-ref').value = '';
+      document.getElementById('si-notes').value = '';
+      await loadData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', loadData);
+})();
+</script>
+{% endblock %}

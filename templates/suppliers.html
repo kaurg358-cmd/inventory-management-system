@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <input id="sup-search" type="text" placeholder="Search supplier, contact, email..." style="min-width:250px;" />
+    <select id="sup-status">
+      <option value="">All Statuses</option>
+      <option value="active">Active</option>
+      <option value="inactive">Inactive</option>
+    </select>
+  </div>
+  <div class="toolbar-group">
+    <button id="btn-new-sup" class="btn btn-primary">+ Add Supplier</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Supplier Name</th>
+          <th>Contact Person</th>
+          <th>Email / Phone</th>
+          <th class="text-right">Lead Time</th>
+          <th class="text-right">Products</th>
+          <th class="text-right">POs</th>
+          <th class="text-right">Total Spend</th>
+          <th>Status</th>
+          <th class="text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="suppliers-tbody">
+        <tr><td colspan="9" class="loading-state">Loading suppliers...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div id="sup-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="sup-modal-title">Add Supplier</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('sup-modal')">Close</button>
+    </div>
+    <form id="sup-form">
+      <div class="modal-body">
+        <input type="hidden" id="s-id" />
+        <div class="form-grid">
+          <div class="form-field"><label for="s-name">Supplier Name *</label><input id="s-name" type="text" required /></div>
+          <div class="form-field"><label for="s-contact">Contact Person</label><input id="s-contact" type="text" /></div>
+          <div class="form-field"><label for="s-email">Email</label><input id="s-email" type="email" /></div>
+          <div class="form-field"><label for="s-phone">Telephone</label><input id="s-phone" type="text" /></div>
+          <div class="form-field"><label for="s-lt">Default Lead Time (Days) *</label><input id="s-lt" type="number" min="0" value="3" required /></div>
+          <div class="form-field"><label for="s-status">Status</label><select id="s-status"><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
+          <div class="form-field full"><label for="s-addr">Address</label><textarea id="s-addr" rows="2"></textarea></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="IMS.closeModal('sup-modal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Supplier</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="sup-detail-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="sup-detail-title">Supplier Profile</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('sup-detail-modal')">Close</button>
+    </div>
+    <div class="modal-body" id="sup-detail-body"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtCurrency, fmtNumber, statusBadge, showToast, openModal, closeModal } = window.IMS;
+  let suppliers = [];
+
+  async function loadSuppliers() {
+    const q = new URLSearchParams({
+      search: document.getElementById('sup-search').value.trim(),
+      status: document.getElementById('sup-status').value,
+    });
+    const tbody = document.getElementById('suppliers-tbody');
+    try {
+      const { items } = await apiFetch(`/api/suppliers?${q.toString()}`);
+      suppliers = items;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No suppliers found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(s => `
+        <tr>
+          <td><strong>${escapeHtml(s.name)}</strong><div style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(s.address || '')}</div></td>
+          <td>${escapeHtml(s.contact_person || '—')}</td>
+          <td><div>${escapeHtml(s.email || '—')}</div><div style="font-size:12px;color:var(--text-muted)">${escapeHtml(s.phone || '')}</div></td>
+          <td class="text-right">${s.lead_time_days}d</td>
+          <td class="text-right">${fmtNumber(s.products_supplied)}</td>
+          <td class="text-right">${fmtNumber(s.total_orders)}</td>
+          <td class="text-right">${fmtCurrency(s.total_spend)}</td>
+          <td>${statusBadge(s.status)}</td>
+          <td class="text-right" style="white-space:nowrap;">
+            <button class="btn btn-secondary btn-sm" data-view="${s.id}">History &amp; Products</button>
+            <button class="btn btn-secondary btn-sm" data-edit="${s.id}">Edit</button>
+          </td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="9" class="error-state">${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  document.getElementById('btn-new-sup').addEventListener('click', () => {
+    document.getElementById('sup-modal-title').textContent = 'Add Supplier';
+    document.getElementById('sup-form').reset();
+    document.getElementById('s-id').value = '';
+    openModal('sup-modal');
+  });
+
+  document.getElementById('sup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('s-id').value;
+    const payload = {
+      name: document.getElementById('s-name').value,
+      contact_person: document.getElementById('s-contact').value,
+      email: document.getElementById('s-email').value,
+      phone: document.getElementById('s-phone').value,
+      lead_time_days: document.getElementById('s-lt').value,
+      status: document.getElementById('s-status').value,
+      address: document.getElementById('s-addr').value,
+    };
+    try {
+      await apiFetch(id ? `/api/suppliers/${id}` : '/api/suppliers', { method: id ? 'PUT' : 'POST', body: payload });
+      closeModal('sup-modal');
+      showToast(id ? 'Supplier updated.' : 'Supplier created.', 'success');
+      loadSuppliers();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('suppliers-tbody').addEventListener('click', async (e) => {
+    const viewId = e.target.getAttribute('data-view');
+    const editId = e.target.getAttribute('data-edit');
+    if (viewId) {
+      const { item } = await apiFetch(`/api/suppliers/${viewId}`);
+      document.getElementById('sup-detail-title').textContent = item.name;
+      document.getElementById('sup-detail-body').innerHTML = `
+        <p><strong>Contact:</strong> ${escapeHtml(item.contact_person)} | ${escapeHtml(item.email)} | ${escapeHtml(item.phone)}</p>
+        <p><strong>Address:</strong> ${escapeHtml(item.address || '—')} | <strong>Lead Time:</strong> ${item.lead_time_days} days</p>
+        <h4>Products Supplied (${item.products.length})</h4>
+        <div class="table-wrap"><table><thead><tr><th>SKU</th><th>Product</th><th>Category</th><th class="text-right">Unit Cost</th><th class="text-right">Available</th></tr></thead><tbody>
+          ${item.products.map(p => `<tr><td class="mono">${escapeHtml(p.sku)}</td><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category_name)}</td><td class="text-right">${fmtCurrency(p.purchase_cost)}</td><td class="text-right">${p.available_quantity}</td></tr>`).join('') || '<tr><td colspan="5" class="empty-state">No linked products</td></tr>'}
+        </tbody></table></div>
+        <h4 style="margin-top:16px;">Purchase Order History (${item.purchase_orders.length})</h4>
+        <div class="table-wrap"><table><thead><tr><th>PO Number</th><th>Order Date</th><th>Status</th><th class="text-right">Total Amount</th></tr></thead><tbody>
+          ${item.purchase_orders.map(po => `<tr><td class="mono">${escapeHtml(po.po_number)}</td><td>${escapeHtml(po.order_date)}</td><td>${statusBadge(po.status)}</td><td class="text-right">${fmtCurrency(po.total_amount)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty-state">No purchase orders</td></tr>'}
+        </tbody></table></div>
+      `;
+      openModal('sup-detail-modal');
+    }
+    if (editId) {
+      const s = suppliers.find(x => String(x.id) === String(editId));
+      document.getElementById('sup-modal-title').textContent = `Edit ${s.name}`;
+      document.getElementById('s-id').value = s.id;
+      document.getElementById('s-name').value = s.name;
+      document.getElementById('s-contact').value = s.contact_person || '';
+      document.getElementById('s-email').value = s.email || '';
+      document.getElementById('s-phone').value = s.phone || '';
+      document.getElementById('s-lt').value = s.lead_time_days;
+      document.getElementById('s-status').value = s.status;
+      document.getElementById('s-addr').value = s.address || '';
+      openModal('sup-modal');
+    }
+  });
+
+  document.getElementById('sup-search').addEventListener('input', loadSuppliers);
+  document.getElementById('sup-status').addEventListener('change', loadSuppliers);
+  document.addEventListener('DOMContentLoaded', loadSuppliers);
+})();
+</script>
+{% endblock %}

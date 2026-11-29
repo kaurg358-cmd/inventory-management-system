@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <span style="color:var(--text-secondary);font-size:13px;">Live operational metrics sourced from relational database</span>
+  </div>
+  <div class="toolbar-group">
+    <select id="dash-window">
+      <option value="7">Last 7 Days</option>
+      <option value="14" selected>Last 14 Days</option>
+      <option value="30">Last 30 Days</option>
+    </select>
+    <button id="dash-refresh" class="btn btn-secondary">Refresh</button>
+  </div>
+</div>
+
+<div id="dash-kpis" class="kpi-grid">
+  <div class="loading-state">Loading dashboard metrics...</div>
+</div>
+
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Inventory Movement Trend (Stock In vs. Stock Out)</h2>
+    </div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="movementChart"></canvas></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Inventory Valuation Distribution by Category</h2>
+    </div>
+    <div class="card-body">
+      <div class="chart-box"><canvas id="distributionChart"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Recent Stock Transactions</h2>
+    <a href="{{ url_for('web.transactions_page') }}" class="btn btn-secondary btn-sm">View Full History</a>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Reference</th>
+          <th>Type</th>
+          <th>Product</th>
+          <th class="text-right">Prev Qty</th>
+          <th class="text-right">Change</th>
+          <th class="text-right">New Qty</th>
+          <th>Reason</th>
+          <th>Actor</th>
+        </tr>
+      </thead>
+      <tbody id="dash-recent-tx">
+        <tr><td colspan="9" class="loading-state">Loading recent transactions...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, fmtCurrency, fmtNumber, escapeHtml, statusBadge, showToast } = window.IMS;
+
+  async function loadDashboard() {
+    const days = document.getElementById('dash-window').value;
+    try {
+      const data = await apiFetch(`/api/dashboard?days=${days}`);
+      const k = data.kpis;
+      document.getElementById('dash-kpis').innerHTML = `
+        <div class="kpi-card">
+          <div class="kpi-label">Total Products</div>
+          <div class="kpi-value">${fmtNumber(k.total_products)}</div>
+          <div class="kpi-sub">${fmtNumber(k.total_categories)} categories &bull; ${fmtNumber(k.total_suppliers)} suppliers</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Inventory Qty</div>
+          <div class="kpi-value">${fmtNumber(k.total_inventory_quantity)}</div>
+          <div class="kpi-sub">Units currently on hand</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Inventory Valuation</div>
+          <div class="kpi-value">${fmtCurrency(k.total_inventory_valuation)}</div>
+          <div class="kpi-sub">Retail value: ${fmtCurrency(k.total_retail_value)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Low / Out-of-Stock</div>
+          <div class="kpi-value" style="color:${k.low_stock_products > 0 ? 'var(--danger)' : 'var(--success)'};">${fmtNumber(k.low_stock_products)}</div>
+          <div class="kpi-sub">${fmtNumber(k.out_of_stock_products)} out of stock &bull; ${fmtNumber(k.reorder_required_products)} at ROP</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Pending / Open POs</div>
+          <div class="kpi-value">${fmtNumber(k.pending_purchase_orders)}</div>
+          <div class="kpi-sub">Open pipeline: ${fmtCurrency(k.open_po_value)}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Active Alerts</div>
+          <div class="kpi-value" style="color:${k.active_alerts > 0 ? 'var(--warning)' : 'var(--success)'};">${fmtNumber(k.active_alerts)}</div>
+          <div class="kpi-sub"><a href="/alerts">Review stock alerts &rarr;</a></div>
+        </div>
+      `;
+
+      window.IMSCharts.renderMovementChart('movementChart', data.charts.movement);
+      window.IMSCharts.renderDistributionChart('distributionChart', data.charts.stock_distribution);
+
+      const tbody = document.getElementById('dash-recent-tx');
+      if (!data.recent_transactions.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No stock transactions recorded yet.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = data.recent_transactions.map(t => `
+        <tr>
+          <td>${escapeHtml(t.transaction_date)}</td>
+          <td class="mono">${escapeHtml(t.reference_no)}</td>
+          <td>${statusBadge(t.transaction_type)}</td>
+          <td><strong>${escapeHtml(t.product_name)}</strong> <span class="mono" style="color:var(--text-muted)">${escapeHtml(t.sku)}</span></td>
+          <td class="text-right">${fmtNumber(t.previous_quantity)}</td>
+          <td class="text-right" style="font-weight:700;color:${t.quantity_change >= 0 ? 'var(--success)' : 'var(--danger)'}">${t.quantity_change >= 0 ? '+' : ''}${fmtNumber(t.quantity_change)}</td>
+          <td class="text-right"><strong>${fmtNumber(t.updated_quantity)}</strong></td>
+          <td>${escapeHtml(t.reason)}</td>
+          <td>${escapeHtml(t.actor_name)}</td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  document.getElementById('dash-window').addEventListener('change', loadDashboard);
+  document.getElementById('dash-refresh').addEventListener('click', loadDashboard);
+  document.addEventListener('DOMContentLoaded', loadDashboard);
+})();
+</script>
+{% endblock %}

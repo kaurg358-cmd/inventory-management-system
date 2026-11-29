@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <select id="rep-type" style="min-width:260px;">
+      <option value="current_inventory">1. Current Inventory Report</option>
+      <option value="low_stock">2. Low-Stock Report</option>
+      <option value="out_of_stock">3. Out-of-Stock Report</option>
+      <option value="stock_movement">4. Stock Movement Report</option>
+      <option value="supplier">5. Supplier Report</option>
+      <option value="purchase_order">6. Purchase Order Report</option>
+      <option value="inventory_valuation">7. Inventory Valuation Report</option>
+      <option value="replenishment">8. Replenishment Report</option>
+      <option value="product_performance">9. Product Performance Report</option>
+    </select>
+    <input id="rep-from" type="date" title="From Date" />
+    <input id="rep-to" type="date" title="To Date" />
+    <button id="rep-run" class="btn btn-primary">Generate Report</button>
+  </div>
+  <div class="toolbar-group">
+    <button id="rep-csv" class="btn btn-secondary">Export CSV</button>
+    <button onclick="window.print()" class="btn btn-secondary">Print Report</button>
+  </div>
+</div>
+
+<div id="report-summary" class="kpi-grid"></div>
+
+<div class="card">
+  <div class="card-header">
+    <h2 id="report-title" class="card-title">Report Output</h2>
+    <span id="report-count" style="font-size:12.5px;color:var(--text-muted);"></span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead id="report-thead"></thead>
+      <tbody id="report-tbody">
+        <tr><td class="loading-state">Loading report...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, showToast } = window.IMS;
+
+  function formatCell(key, val) {
+    if (val === null || val === undefined || val === '') return '—';
+    if (key.includes('valuation') || key.includes('cost') || key.includes('price') || key.includes('amount') || key.includes('value') || key.includes('margin') || key.includes('revenue') || key.includes('profit')) {
+      return `£${Number(val).toFixed(2)}`;
+    }
+    return escapeHtml(val);
+  }
+
+  async function loadReport() {
+    const rType = document.getElementById('rep-type').value;
+    const q = new URLSearchParams({
+      date_from: document.getElementById('rep-from').value,
+      date_to: document.getElementById('rep-to').value,
+    });
+    try {
+      const { report } = await apiFetch(`/api/reports/${rType}?${q.toString()}`);
+      document.getElementById('report-title').textContent = report.title;
+      document.getElementById('report-count').textContent = `${report.rows.length} record(s)`;
+
+      const sumEl = document.getElementById('report-summary');
+      sumEl.innerHTML = Object.entries(report.summary || {}).map(([k, v]) => `
+        <div class="kpi-card">
+          <div class="kpi-label">${escapeHtml(k.replace(/_/g, ' '))}</div>
+          <div class="kpi-value">${typeof v === 'number' && k.match(/cost|val|spend|rev|profit|margin|value/) ? '£' + v.toFixed(2) : escapeHtml(v)}</div>
+        </div>
+      `).join('');
+
+      document.getElementById('report-thead').innerHTML = `<tr>${report.columns.map(c => `<th>${escapeHtml(c.label)}</th>`).join('')}</tr>`;
+      const tbody = document.getElementById('report-tbody');
+      if (!report.rows.length) {
+        tbody.innerHTML = `<tr><td colspan="${report.columns.length}" class="empty-state">No records found for this report and date range.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = report.rows.map(row => `
+        <tr>${report.columns.map(c => `<td>${formatCell(c.key, row[c.key])}</td>`).join('')}</tr>
+      `).join('');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  document.getElementById('rep-csv').addEventListener('click', () => {
+    const rType = document.getElementById('rep-type').value;
+    const q = new URLSearchParams({
+      format: 'csv',
+      date_from: document.getElementById('rep-from').value,
+      date_to: document.getElementById('rep-to').value,
+    });
+    window.location.href = `/api/reports/${rType}?${q.toString()}`;
+  });
+
+  document.getElementById('rep-run').addEventListener('click', loadReport);
+  document.getElementById('rep-type').addEventListener('change', loadReport);
+  document.addEventListener('DOMContentLoaded', loadReport);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid-2">
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Record Outgoing Stock (Stock Out)</h2></div>
+    <div class="card-body">
+      <form id="stock-out-form">
+        <div class="form-grid">
+          <div class="form-field full">
+            <label for="so-product">Product *</label>
+            <select id="so-product" required></select>
+            <div id="so-avail-hint" style="font-size:12px;color:var(--text-secondary);margin-top:4px;"></div>
+          </div>
+          <div class="form-field">
+            <label for="so-qty">Quantity Out *</label>
+            <input id="so-qty" type="number" min="1" required placeholder="e.g. 5" />
+          </div>
+          <div class="form-field">
+            <label for="so-date">Transaction Date *</label>
+            <input id="so-date" type="date" required />
+          </div>
+          <div class="form-field">
+            <label for="so-reason">Reason *</label>
+            <select id="so-reason" required>
+              <option value="Sale">Sale</option>
+              <option value="Customer Order">Customer Order</option>
+              <option value="Internal Usage">Internal Usage</option>
+              <option value="Damage / Spoilage">Damage / Spoilage</option>
+              <option value="Return to Supplier">Return to Supplier</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="so-ref">Order / Dispatch Reference</label>
+            <input id="so-ref" type="text" placeholder="e.g. ORD-9021" />
+          </div>
+          <div class="form-field full">
+            <label for="so-notes">Notes</label>
+            <textarea id="so-notes" rows="2"></textarea>
+          </div>
+        </div>
+        <div style="margin-top:16px;">
+          <button type="submit" class="btn btn-danger">Record Stock Out</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><h2 class="card-title">Recent Stock-Out Movements</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Date</th><th>Ref</th><th>Product</th><th class="text-right">Qty Out</th><th class="text-right">New Qty</th><th>Reason</th></tr>
+        </thead>
+        <tbody id="so-history">
+          <tr><td colspan="6" class="loading-state">Loading recent stock-out entries...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtNumber, showToast } = window.IMS;
+  let products = [];
+
+  function updateHint() {
+    const pid = document.getElementById('so-product').value;
+    const prod = products.find(p => String(p.id) === String(pid));
+    const hint = document.getElementById('so-avail-hint');
+    if (prod) {
+      hint.innerHTML = `Available to issue: <strong>${prod.available_quantity}</strong> ${escapeHtml(prod.unit_of_measure)} (On hand: ${prod.current_quantity}, Reserved: ${prod.reserved_quantity})`;
+    }
+  }
+
+  async function loadData() {
+    document.getElementById('so-date').value = new Date().toISOString().slice(0, 10);
+    const prodRes = await apiFetch('/api/products');
+    products = prodRes.items;
+    document.getElementById('so-product').innerHTML = products.map(p => `<option value="${p.id}">${escapeHtml(p.sku)} — ${escapeHtml(p.name)} (Avail: ${p.available_quantity})</option>`).join('');
+    updateHint();
+    await loadRecent();
+  }
+
+  async function loadRecent() {
+    const { items } = await apiFetch('/api/transactions?transaction_type=STOCK_OUT&limit=12');
+    const tbody = document.getElementById('so-history');
+    if (!items.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No stock-out records yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = items.map(t => `
+      <tr>
+        <td>${escapeHtml(t.transaction_date)}</td>
+        <td class="mono">${escapeHtml(t.reference_no)}</td>
+        <td>${escapeHtml(t.product_name)}</td>
+        <td class="text-right" style="color:var(--danger);font-weight:700;">${fmtNumber(t.quantity_change)}</td>
+        <td class="text-right"><strong>${fmtNumber(t.updated_quantity)}</strong></td>
+        <td>${escapeHtml(t.reason)}</td>
+      </tr>
+    `).join('');
+  }
+
+  document.getElementById('so-product').addEventListener('change', updateHint);
+
+  document.getElementById('stock-out-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiFetch('/api/stock/out', {
+        method: 'POST',
+        body: {
+          product_id: Number(document.getElementById('so-product').value),
+          quantity: Number(document.getElementById('so-qty').value),
+          transaction_date: document.getElementById('so-date').value,
+          reason: document.getElementById('so-reason').value,
+          reference_doc: document.getElementById('so-ref').value,
+          notes: document.getElementById('so-notes').value,
+        },
+      });
+      let msg = `Stock Out recorded. Updated quantity: ${res.updated_quantity}`;
+      if (res.alert) msg += ` — Alert triggered: ${res.alert.alert_type}`;
+      showToast(msg, 'success');
+      document.getElementById('so-qty').value = '';
+      document.getElementById('so-ref').value = '';
+      document.getElementById('so-notes').value = '';
+      await loadData();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.addEventListener('DOMContentLoaded', loadData);
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="csrf-token" content="{{ csrf_token }}" />
+  <title>{{ page_title }} | OpsStock Inventory & Replenishment</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <div id="sidebar-overlay" class="sidebar-overlay"></div>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <img src="{{ url_for('static', filename='images/logo.svg') }}" alt="IMS Logo" />
+        <div>
+          <div class="brand-title">OpsStock IMS</div>
+          <div class="brand-sub">Operations &amp; Stock Control</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">Overview</div>
+        <a href="{{ url_for('web.dashboard') }}" class="nav-link {% if active_page == 'dashboard' %}active{% endif %}">Dashboard</a>
+
+        <div class="nav-section-label">Catalog &amp; Partners</div>
+        <a href="{{ url_for('web.products_page') }}" class="nav-link {% if active_page == 'products' %}active{% endif %}">Products</a>
+        <a href="{{ url_for('web.categories_page') }}" class="nav-link {% if active_page == 'categories' %}active{% endif %}">Categories</a>
+        <a href="{{ url_for('web.suppliers_page') }}" class="nav-link {% if active_page == 'suppliers' %}active{% endif %}">Suppliers</a>
+
+        <div class="nav-section-label">Stock Operations</div>
+        <a href="{{ url_for('web.inventory_page') }}" class="nav-link {% if active_page == 'inventory' %}active{% endif %}">Inventory Monitor</a>
+        <a href="{{ url_for('web.stock_in_page') }}" class="nav-link {% if active_page == 'stock_in' %}active{% endif %}">Stock In</a>
+        <a href="{{ url_for('web.stock_out_page') }}" class="nav-link {% if active_page == 'stock_out' %}active{% endif %}">Stock Out</a>
+        <a href="{{ url_for('web.transactions_page') }}" class="nav-link {% if active_page == 'transactions' %}active{% endif %}">Transaction History</a>
+
+        <div class="nav-section-label">Replenishment &amp; Orders</div>
+        <a href="{{ url_for('web.replenishment_page') }}" class="nav-link {% if active_page == 'replenishment' %}active{% endif %}">Replenishment Engine</a>
+        <a href="{{ url_for('web.alerts_page') }}" class="nav-link {% if active_page == 'alerts' %}active{% endif %}">
+          <span>Low Stock Alerts</span>
+          {% if alert_badge_count > 0 %}
+            <span class="nav-badge" id="sidebar-alert-badge">{{ alert_badge_count }}</span>
+          {% endif %}
+        </a>
+        <a href="{{ url_for('web.purchase_orders_page') }}" class="nav-link {% if active_page == 'purchase_orders' %}active{% endif %}">Purchase Orders</a>
+
+        <div class="nav-section-label">Intelligence</div>
+        <a href="{{ url_for('web.reports_page') }}" class="nav-link {% if active_page == 'reports' %}active{% endif %}">Reports &amp; Analytics</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div>DB Engine: <strong style="color:#fff">{{ db_backend|upper }}</strong></div>
+        <div style="margin-top:4px;">Stock &amp; Replenishment</div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="menu-toggle" class="menu-toggle" aria-label="Toggle Menu">&#9776;</button>
+          <h1 class="page-heading">{{ page_title }}</h1>
+        </div>
+        <div class="topbar-right">
+          {% if current_user %}
+            <div class="user-pill">
+              <span>{{ current_user.full_name }}</span>
+              <span class="role-tag">{{ current_user.role }}</span>
+            </div>
+            <form method="POST" action="{{ url_for('auth.logout') }}" style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="btn btn-secondary btn-sm">Sign Out</button>
+            </form>
+          {% endif %}
+        </div>
+      </header>
+
+      <main class="content-wrap">
+        {% if ephemeral_warning %}
+          <div class="warning-banner">
+            <strong>Deployment Notice:</strong> Running on Vercel without a persistent cloud database env var (<code>TURSO_DATABASE_URL</code> or <code>POSTGRES_URL</code>). Local SQLite in <code>/tmp</code> is ephemeral across serverless cold starts.
+          </div>
+        {% endif %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

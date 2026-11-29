@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="alert-kpis" class="kpi-grid"></div>
+
+<div class="toolbar">
+  <div class="toolbar-group">
+    <input id="alert-search" type="text" placeholder="Search SKU, product, alert message..." style="min-width:250px;" />
+    <select id="alert-status">
+      <option value="">All (Active &amp; History)</option>
+      <option value="ACTIVE" selected>Active Alerts Only</option>
+      <option value="RESOLVED">Resolved History</option>
+    </select>
+    <select id="alert-priority">
+      <option value="">All Priorities</option>
+      <option value="CRITICAL">CRITICAL</option>
+      <option value="HIGH">HIGH</option>
+      <option value="MEDIUM">MEDIUM</option>
+    </select>
+  </div>
+  <div class="toolbar-group">
+    <a href="{{ url_for('web.replenishment_page') }}" class="btn btn-primary btn-sm">Open Replenishment Engine</a>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Priority</th>
+          <th>Alert Type</th>
+          <th>Product</th>
+          <th>Message</th>
+          <th class="text-right">Avail / Threshold</th>
+          <th>Status</th>
+          <th>Triggered At</th>
+          <th>Resolved At</th>
+        </tr>
+      </thead>
+      <tbody id="alerts-tbody">
+        <tr><td colspan="8" class="loading-state">Loading alerts...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtNumber, statusBadge, showToast } = window.IMS;
+
+  async function loadAlerts() {
+    const q = new URLSearchParams({
+      search: document.getElementById('alert-search').value.trim(),
+      status: document.getElementById('alert-status').value,
+      priority: document.getElementById('alert-priority').value,
+    });
+    const tbody = document.getElementById('alerts-tbody');
+    try {
+      const { items, summary } = await apiFetch(`/api/alerts?${q.toString()}`);
+      document.getElementById('alert-kpis').innerHTML = `
+        <div class="kpi-card"><div class="kpi-label">Total Active Alerts</div><div class="kpi-value">${fmtNumber(summary.total_active)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Out of Stock (Critical)</div><div class="kpi-value" style="color:var(--danger);">${fmtNumber(summary.out_of_stock)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Low Stock (High)</div><div class="kpi-value" style="color:var(--warning);">${fmtNumber(summary.low_stock)}</div></div>
+        <div class="kpi-card"><div class="kpi-label">Reorder Required (Medium)</div><div class="kpi-value" style="color:var(--info);">${fmtNumber(summary.reorder_required)}</div></div>
+      `;
+      const badge = document.getElementById('sidebar-alert-badge');
+      if (badge) badge.textContent = summary.total_active;
+
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-state">No alerts match these filters.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(a => `
+        <tr>
+          <td>${statusBadge(a.priority)}</td>
+          <td class="mono">${escapeHtml(a.alert_type)}</td>
+          <td><strong>${escapeHtml(a.product_name)}</strong><div class="mono" style="font-size:11.5px;color:var(--text-muted)">${escapeHtml(a.sku)}</div></td>
+          <td>${escapeHtml(a.message)}</td>
+          <td class="text-right mono">${a.live_available_quantity} / ${a.threshold_quantity}</td>
+          <td>${statusBadge(a.status)}</td>
+          <td style="white-space:nowrap;">${escapeHtml(a.triggered_at)}</td>
+          <td style="white-space:nowrap;">${escapeHtml(a.resolved_at || '—')}</td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  ['alert-search', 'alert-status', 'alert-priority'].forEach(id => {
+    document.getElementById(id).addEventListener(id === 'alert-search' ? 'input' : 'change', loadAlerts);
+  });
+  document.addEventListener('DOMContentLoaded', loadAlerts);
+})();
+</script>
+{% endblock %}

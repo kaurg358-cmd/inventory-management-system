@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <input id="cat-search" type="text" placeholder="Search categories..." style="min-width:260px;" />
+  </div>
+  <div class="toolbar-group">
+    <button id="btn-new-cat" class="btn btn-primary">+ Add Category</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Category Name</th>
+          <th>Description</th>
+          <th class="text-right">Products</th>
+          <th class="text-right">Total Units</th>
+          <th class="text-right">Valuation</th>
+          <th class="text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="categories-tbody">
+        <tr><td colspan="6" class="loading-state">Loading categories...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div id="cat-modal" class="modal-backdrop">
+  <div class="modal" style="max-width:520px;">
+    <div class="modal-header">
+      <h3 id="cat-modal-title">Add Category</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('cat-modal')">Close</button>
+    </div>
+    <form id="cat-form">
+      <div class="modal-body">
+        <input type="hidden" id="c-id" />
+        <div class="form-field" style="margin-bottom:14px;">
+          <label for="c-name">Category Name *</label>
+          <input id="c-name" type="text" required />
+        </div>
+        <div class="form-field">
+          <label for="c-desc">Description</label>
+          <textarea id="c-desc" rows="3"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="IMS.closeModal('cat-modal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Category</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="cat-detail-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="cat-detail-title">Category Products</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('cat-detail-modal')">Close</button>
+    </div>
+    <div class="modal-body" id="cat-detail-body"></div>
+  </div>
+</div>
+
+<div id="cat-delete-modal" class="modal-backdrop">
+  <div class="modal" style="max-width:480px;">
+    <div class="modal-header">
+      <h3>Delete Category</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('cat-delete-modal')">Close</button>
+    </div>
+    <form id="cat-delete-form">
+      <div class="modal-body">
+        <input type="hidden" id="del-cat-id" />
+        <p id="del-cat-msg"></p>
+        <div class="form-field" id="reassign-wrap" style="display:none;">
+          <label for="reassign-target">Reassign dependent products to:</label>
+          <select id="reassign-target"></select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="IMS.closeModal('cat-delete-modal')">Cancel</button>
+        <button type="submit" class="btn btn-danger">Confirm Delete</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtCurrency, fmtNumber, showToast, openModal, closeModal } = window.IMS;
+  let allCategories = [];
+
+  async function loadCategories() {
+    const q = encodeURIComponent(document.getElementById('cat-search').value.trim());
+    const tbody = document.getElementById('categories-tbody');
+    try {
+      const { items } = await apiFetch(`/api/categories?search=${q}`);
+      allCategories = items;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No categories found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(c => `
+        <tr>
+          <td><strong>${escapeHtml(c.name)}</strong></td>
+          <td>${escapeHtml(c.description || '—')}</td>
+          <td class="text-right">${fmtNumber(c.product_count)}</td>
+          <td class="text-right">${fmtNumber(c.total_units)}</td>
+          <td class="text-right">${fmtCurrency(c.total_valuation)}</td>
+          <td class="text-right" style="white-space:nowrap;">
+            <button class="btn btn-secondary btn-sm" data-view="${c.id}">Products</button>
+            <button class="btn btn-secondary btn-sm" data-edit="${c.id}">Edit</button>
+            <button class="btn btn-danger btn-sm" data-del="${c.id}">Delete</button>
+          </td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="6" class="error-state">${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  document.getElementById('btn-new-cat').addEventListener('click', () => {
+    document.getElementById('cat-modal-title').textContent = 'Add Category';
+    document.getElementById('cat-form').reset();
+    document.getElementById('c-id').value = '';
+    openModal('cat-modal');
+  });
+
+  document.getElementById('cat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('c-id').value;
+    const payload = { name: document.getElementById('c-name').value, description: document.getElementById('c-desc').value };
+    try {
+      await apiFetch(id ? `/api/categories/${id}` : '/api/categories', { method: id ? 'PUT' : 'POST', body: payload });
+      closeModal('cat-modal');
+      showToast(id ? 'Category updated.' : 'Category created.', 'success');
+      loadCategories();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('categories-tbody').addEventListener('click', async (e) => {
+    const viewId = e.target.getAttribute('data-view');
+    const editId = e.target.getAttribute('data-edit');
+    const delId = e.target.getAttribute('data-del');
+
+    if (viewId) {
+      const { item } = await apiFetch(`/api/categories/${viewId}`);
+      document.getElementById('cat-detail-title').textContent = `${item.name} — Products (${item.products.length})`;
+      document.getElementById('cat-detail-body').innerHTML = `
+        <p>${escapeHtml(item.description || '')}</p>
+        <div class="table-wrap"><table><thead><tr><th>SKU</th><th>Product</th><th>Supplier</th><th class="text-right">Available</th></tr></thead><tbody>
+          ${item.products.map(p => `<tr><td class="mono">${escapeHtml(p.sku)}</td><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.supplier_name)}</td><td class="text-right">${p.available_quantity}</td></tr>`).join('') || '<tr><td colspan="4" class="empty-state">No products in this category.</td></tr>'}
+        </tbody></table></div>
+      `;
+      openModal('cat-detail-modal');
+    }
+
+    if (editId) {
+      const cat = allCategories.find(c => String(c.id) === String(editId));
+      document.getElementById('cat-modal-title').textContent = 'Edit Category';
+      document.getElementById('c-id').value = cat.id;
+      document.getElementById('c-name').value = cat.name;
+      document.getElementById('c-desc').value = cat.description || '';
+      openModal('cat-modal');
+    }
+
+    if (delId) {
+      const cat = allCategories.find(c => String(c.id) === String(delId));
+      document.getElementById('del-cat-id').value = cat.id;
+      const others = allCategories.filter(c => String(c.id) !== String(delId));
+      const wrap = document.getElementById('reassign-wrap');
+      const sel = document.getElementById('reassign-target');
+      if (cat.product_count > 0) {
+        document.getElementById('del-cat-msg').textContent = `Category "${cat.name}" has ${cat.product_count} linked product(s). Select another category to reassign them before deletion:`;
+        wrap.style.display = 'flex';
+        sel.innerHTML = others.map(o => `<option value="${o.id}">${escapeHtml(o.name)}</option>`).join('');
+      } else {
+        document.getElementById('del-cat-msg').textContent = `Confirm deletion of unused category "${cat.name}"?`;
+        wrap.style.display = 'none';
+        sel.innerHTML = '';
+      }
+      openModal('cat-delete-modal');
+    }
+  });
+
+  document.getElementById('cat-delete-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = document.getElementById('del-cat-id').value;
+    const reassign = document.getElementById('reassign-target').value;
+    try {
+      await apiFetch(`/api/categories/${id}`, {
+        method: 'DELETE',
+        body: reassign ? { reassign_to_category_id: Number(reassign) } : {},
+      });
+      closeModal('cat-delete-modal');
+      showToast('Category deleted.', 'success');
+      loadCategories();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('cat-search').addEventListener('input', loadCategories);
+  document.addEventListener('DOMContentLoaded', loadCategories);
+})();
+</script>
+{% endblock %}

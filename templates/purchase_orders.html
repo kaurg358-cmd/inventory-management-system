@@ -1,0 +1,317 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="toolbar">
+  <div class="toolbar-group">
+    <input id="po-search" type="text" placeholder="Search PO number, supplier, notes..." style="min-width:250px;" />
+    <select id="po-status">
+      <option value="">All Statuses</option>
+      <option value="Pending">Pending</option>
+      <option value="Approved">Approved</option>
+      <option value="Partially Received">Partially Received</option>
+      <option value="Completed">Completed</option>
+      <option value="Cancelled">Cancelled</option>
+    </select>
+  </div>
+  <div class="toolbar-group">
+    <button id="btn-new-po" class="btn btn-primary">+ Create Purchase Order</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>PO Number</th>
+          <th>Order Date</th>
+          <th>Supplier</th>
+          <th class="text-right">Lines</th>
+          <th class="text-right">Received / Ordered</th>
+          <th class="text-right">Total Amount</th>
+          <th>Expected</th>
+          <th>Status</th>
+          <th class="text-right">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="po-tbody">
+        <tr><td colspan="9" class="loading-state">Loading purchase orders...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div id="po-create-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Create Purchase Order</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('po-create-modal')">Close</button>
+    </div>
+    <form id="po-create-form">
+      <div class="modal-body">
+        <div class="form-grid" style="margin-bottom:14px;">
+          <div class="form-field"><label for="po-sup">Supplier *</label><select id="po-sup" required></select></div>
+          <div class="form-field"><label for="po-date">Order Date *</label><input id="po-date" type="date" required /></div>
+          <div class="form-field"><label for="po-exp">Expected Delivery Date</label><input id="po-exp" type="date" /></div>
+          <div class="form-field"><label for="po-notes">Notes</label><input id="po-notes" type="text" placeholder="Optional instructions" /></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong>Order Line Items</strong>
+          <button type="button" id="po-add-line" class="btn btn-secondary btn-sm">+ Add Line</button>
+        </div>
+        <div id="po-lines-container"></div>
+        <div style="text-align:right;margin-top:12px;font-size:15px;">
+          <strong>Estimated PO Total: <span id="po-grand-total">£0.00</span></strong>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="IMS.closeModal('po-create-modal')">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create Purchase Order</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="po-detail-modal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="po-detail-title">Purchase Order</h3>
+      <button class="btn btn-secondary btn-sm" onclick="IMS.closeModal('po-detail-modal')">Close</button>
+    </div>
+    <div class="modal-body" id="po-detail-body"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const { apiFetch, escapeHtml, fmtCurrency, fmtNumber, statusBadge, showToast, openModal, closeModal, confirmAction } = window.IMS;
+  let suppliers = [];
+  let products = [];
+
+  async function loadLookups() {
+    const [supRes, prodRes] = await Promise.all([apiFetch('/api/suppliers?status=active'), apiFetch('/api/products')]);
+    suppliers = supRes.items;
+    products = prodRes.items;
+    document.getElementById('po-sup').innerHTML = suppliers.map(s => `<option value="${s.id}">${escapeHtml(s.name)}</option>`).join('');
+  }
+
+  function updatePoGrandTotal() {
+    let total = 0;
+    document.querySelectorAll('.po-line-row').forEach(row => {
+      const qty = Number(row.querySelector('.po-line-qty').value || 0);
+      const cost = Number(row.querySelector('.po-line-cost').value || 0);
+      total += qty * cost;
+    });
+    document.getElementById('po-grand-total').textContent = fmtCurrency(total);
+  }
+
+  function addPoLine(defaultPid = null) {
+    const container = document.getElementById('po-lines-container');
+    const row = document.createElement('div');
+    row.className = 'po-line-row';
+    row.style.cssText = 'display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin-bottom:8px;align-items:center;';
+    const options = products.map(p => `<option value="${p.id}" data-cost="${p.purchase_cost}">${escapeHtml(p.sku)} — ${escapeHtml(p.name)}</option>`).join('');
+    row.innerHTML = `
+      <select class="po-line-prod" required>${options}</select>
+      <input type="number" class="po-line-qty" min="1" value="10" required placeholder="Qty" />
+      <input type="number" class="po-line-cost" step="0.01" min="0" required placeholder="Unit Cost" />
+      <button type="button" class="btn btn-danger btn-sm po-rem-line">&times;</button>
+    `;
+    container.appendChild(row);
+    const prodSel = row.querySelector('.po-line-prod');
+    if (defaultPid) prodSel.value = defaultPid;
+    const syncCost = () => {
+      const opt = prodSel.selectedOptions[0];
+      row.querySelector('.po-line-cost').value = opt ? opt.getAttribute('data-cost') : '0';
+      updatePoGrandTotal();
+    };
+    syncCost();
+    prodSel.addEventListener('change', syncCost);
+    row.querySelector('.po-line-qty').addEventListener('input', updatePoGrandTotal);
+    row.querySelector('.po-line-cost').addEventListener('input', updatePoGrandTotal);
+    row.querySelector('.po-rem-line').addEventListener('click', () => { row.remove(); updatePoGrandTotal(); });
+  }
+
+  async function loadPOs() {
+    const q = new URLSearchParams({
+      search: document.getElementById('po-search').value.trim(),
+      status: document.getElementById('po-status').value,
+    });
+    const tbody = document.getElementById('po-tbody');
+    try {
+      const { items } = await apiFetch(`/api/purchase-orders?${q.toString()}`);
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No purchase orders found.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = items.map(po => `
+        <tr>
+          <td class="mono"><strong>${escapeHtml(po.po_number)}</strong></td>
+          <td>${escapeHtml(po.order_date)}</td>
+          <td>${escapeHtml(po.supplier_name)}</td>
+          <td class="text-right">${fmtNumber(po.line_count)}</td>
+          <td class="text-right mono">${po.total_received_units} / ${po.total_ordered_units}</td>
+          <td class="text-right"><strong>${fmtCurrency(po.total_amount)}</strong></td>
+          <td>${escapeHtml(po.expected_delivery_date || '—')}</td>
+          <td>${statusBadge(po.status)}</td>
+          <td class="text-right" style="white-space:nowrap;">
+            <button class="btn btn-secondary btn-sm" data-view="${po.id}">View / Receive</button>
+            ${po.status === 'Pending' ? `<button class="btn btn-success btn-sm" data-approve="${po.id}">Approve</button>` : ''}
+            ${['Pending', 'Approved'].includes(po.status) ? `<button class="btn btn-danger btn-sm" data-cancel="${po.id}">Cancel</button>` : ''}
+          </td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="9" class="error-state">${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  async function openPoDetail(poId) {
+    const { item: po } = await apiFetch(`/api/purchase-orders/${poId}`);
+    document.getElementById('po-detail-title').textContent = `${po.po_number} — ${po.status}`;
+    const canReceive = ['Approved', 'Partially Received'].includes(po.status);
+    const defaultRef = `GRN-${po.po_number}-${Date.now().toString().slice(-4)}`;
+
+    document.getElementById('po-detail-body').innerHTML = `
+      <p><strong>Supplier:</strong> ${escapeHtml(po.supplier_name)} &bull; <strong>Order Date:</strong> ${escapeHtml(po.order_date)} &bull; <strong>Total:</strong> ${fmtCurrency(po.total_amount)}</p>
+      <p>${escapeHtml(po.notes || '')}</p>
+      <form id="po-receive-form">
+        <div class="table-wrap"><table>
+          <thead><tr><th>SKU</th><th>Product</th><th class="text-right">Ordered</th><th class="text-right">Received</th><th class="text-right">Remaining</th>${canReceive ? '<th class="text-right">Receive Now</th>' : ''}</tr></thead>
+          <tbody>
+            ${po.items.map(i => `
+              <tr>
+                <td class="mono">${escapeHtml(i.sku)}</td>
+                <td>${escapeHtml(i.product_name)}</td>
+                <td class="text-right">${i.ordered_quantity}</td>
+                <td class="text-right">${i.received_quantity}</td>
+                <td class="text-right"><strong>${i.remaining_quantity}</strong></td>
+                ${canReceive ? `<td class="text-right"><input type="number" class="rcv-qty" data-item-id="${i.id}" min="0" max="${i.remaining_quantity}" value="${i.remaining_quantity}" style="width:90px;" /></td>` : ''}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table></div>
+        ${canReceive ? `
+          <div class="form-grid" style="margin-top:14px;">
+            <div class="form-field"><label for="rcv-ref">Goods Receipt Reference *</label><input id="rcv-ref" type="text" value="${defaultRef}" required /></div>
+            <div class="form-field"><label for="rcv-date">Receipt Date *</label><input id="rcv-date" type="date" value="${new Date().toISOString().slice(0, 10)}" required /></div>
+            <div class="form-field full"><label for="rcv-notes">Delivery Notes</label><input id="rcv-notes" type="text" placeholder="Carrier, packing slip verification..." /></div>
+          </div>
+          <div style="margin-top:14px;display:flex;justify-content:flex-end;">
+            <button type="submit" class="btn btn-success">Record Delivery Receipt</button>
+          </div>
+        ` : ''}
+      </form>
+      <h4 style="margin-top:18px;">Receipt History (${po.receipts.length})</h4>
+      <div class="table-wrap"><table><thead><tr><th>Receipt Ref</th><th>Units</th><th>Received By</th><th>Timestamp</th><th>Notes</th></tr></thead><tbody>
+        ${po.receipts.map(r => `<tr><td class="mono">${escapeHtml(r.receipt_reference)}</td><td>${r.total_units_received}</td><td>${escapeHtml(r.received_by_name)}</td><td>${escapeHtml(r.received_at)}</td><td>${escapeHtml(r.notes)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty-state">No deliveries received yet.</td></tr>'}
+      </tbody></table></div>
+    `;
+
+    const rcvForm = document.getElementById('po-receive-form');
+    if (rcvForm && canReceive) {
+      rcvForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const items = [];
+        rcvForm.querySelectorAll('.rcv-qty').forEach(inp => {
+          const q = Number(inp.value || 0);
+          if (q > 0) items.push({ item_id: Number(inp.getAttribute('data-item-id')), quantity: q });
+        });
+        try {
+          const res = await apiFetch(`/api/purchase-orders/${poId}/receive`, {
+            method: 'POST',
+            body: {
+              receipt_reference: document.getElementById('rcv-ref').value,
+              receipt_date: document.getElementById('rcv-date').value,
+              notes: document.getElementById('rcv-notes').value,
+              items,
+            },
+          });
+          showToast(`Receipt ${res.receipt_reference} recorded. PO status: ${res.purchase_order.status}`, 'success');
+          closeModal('po-detail-modal');
+          loadPOs();
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    }
+    openModal('po-detail-modal');
+  }
+
+  document.getElementById('btn-new-po').addEventListener('click', () => {
+    document.getElementById('po-create-form').reset();
+    document.getElementById('po-date').value = new Date().toISOString().slice(0, 10);
+    document.getElementById('po-lines-container').innerHTML = '';
+    addPoLine();
+    openModal('po-create-modal');
+  });
+
+  document.getElementById('po-add-line').addEventListener('click', () => addPoLine());
+
+  document.getElementById('po-create-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const items = [];
+    document.querySelectorAll('.po-line-row').forEach(row => {
+      items.push({
+        product_id: Number(row.querySelector('.po-line-prod').value),
+        ordered_quantity: Number(row.querySelector('.po-line-qty').value),
+        unit_cost: Number(row.querySelector('.po-line-cost').value),
+      });
+    });
+    try {
+      const { item } = await apiFetch('/api/purchase-orders', {
+        method: 'POST',
+        body: {
+          supplier_id: Number(document.getElementById('po-sup').value),
+          order_date: document.getElementById('po-date').value,
+          expected_delivery_date: document.getElementById('po-exp').value,
+          notes: document.getElementById('po-notes').value,
+          items,
+        },
+      });
+      closeModal('po-create-modal');
+      showToast(`Purchase Order ${item.po_number} created.`, 'success');
+      loadPOs();
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  });
+
+  document.getElementById('po-tbody').addEventListener('click', async (e) => {
+    const viewId = e.target.getAttribute('data-view');
+    const approveId = e.target.getAttribute('data-approve');
+    const cancelId = e.target.getAttribute('data-cancel');
+    if (viewId) openPoDetail(viewId);
+    if (approveId) {
+      try {
+        await apiFetch(`/api/purchase-orders/${approveId}/approve`, { method: 'POST', body: {} });
+        showToast('Purchase Order approved.', 'success');
+        loadPOs();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+    if (cancelId) {
+      if (!(await confirmAction('Cancel this Purchase Order?'))) return;
+      try {
+        await apiFetch(`/api/purchase-orders/${cancelId}/cancel`, { method: 'POST', body: {} });
+        showToast('Purchase Order cancelled.', 'success');
+        loadPOs();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+  });
+
+  ['po-search', 'po-status'].forEach(id => {
+    document.getElementById(id).addEventListener(id === 'po-search' ? 'input' : 'change', loadPOs);
+  });
+
+  document.addEventListener('DOMContentLoaded', async () => {
+    await loadLookups();
+    await loadPOs();
+  });
+})();
+</script>
+{% endblock %}
